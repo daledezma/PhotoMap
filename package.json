@@ -1,0 +1,16 @@
+{
+  "name": "photomap",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "compile": "truffle compile",
+    "test": "truffle test",
+    "deploy:local": "truffle migrate --reset",
+    "deploy:sepolia": "truffle migrate --network sepolia"
+  },
+  "devDependencies": {
+    "@truffle/hdwallet-provider": "^2.1.15",
+    "dotenv": "^16.4.5",
+    "truffle": "^5.11.5"
+  }
+}

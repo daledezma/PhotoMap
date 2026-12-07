@@ -12316,12 +12316,18 @@
     "5777": {
       "events": {},
       "links": {},
-      "address": "0xa07008f5f02f98B91fCD615D3946c652A83F42C5",
-      "transactionHash": "0xeefd8c17576ba46cf73cebe5c4ace1dcb217ec68e3bdbce5b6113973ec9dc6c7"
+      "address": "0xd2f29F74530A461870d4Bd2f5dE07ad85Dc7AF77",
+      "transactionHash": "0x6826551068e0ca6199bad4c1ff0b287b65581389342354d2fe57882a2da81118"
+    },
+    "11155111": {
+      "events": {},
+      "links": {},
+      "address": "0x24b8B47163F7f9109f28Fe6CD58cC1a98E161150",
+      "transactionHash": "0x014e7b2948a12de518e6e16a46c756b28a4cdd306017a1e7c8e5d7ce917163b9"
     }
   },
   "schemaVersion": "3.4.16",
-  "updatedAt": "2026-11-23T04:03:59.971Z",
+  "updatedAt": "2026-12-07T01:06:41.723Z",
   "networkType": "ethereum",
   "devdoc": {
     "kind": "dev",
