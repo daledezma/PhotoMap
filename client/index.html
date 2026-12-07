@@ -54,8 +54,12 @@
                 </div>
               </div>
               <div class="mb-3">
-                <label for="ipfsHash" class="form-label">IPFS hash <span class="text-muted small">(simulated from the file)</span></label>
-                <input id="ipfsHash" class="form-control small" placeholder="Drop a photo to generate" required>
+                <label for="ipfsHash" class="form-label">IPFS CID <span class="text-muted small">(set when the photo is uploaded to Pinata)</span></label>
+                <input id="ipfsHash" class="form-control small" placeholder="Uploaded when you pin" readonly>
+              </div>
+              <div class="mb-3">
+                <label for="pinataJwt" class="form-label">Pinata JWT <span class="text-muted small">(saved in this browser only)</span></label>
+                <input id="pinataJwt" type="password" class="form-control small" placeholder="Scoped key with pinFileToIPFS" autocomplete="off">
               </div>
               <div class="mb-3">
                 <label for="location" class="form-label">Location (lat, lng)</label>
@@ -87,4 +91,5 @@
   <script src="app.js"></script>
 </body>
 </html>
+
 

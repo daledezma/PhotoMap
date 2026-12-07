@@ -57,9 +57,42 @@ function parseLocation(text) {
   return { lat, lng };
 }
 
-// ---------- Photo thumbnails ----------
-// Prototype: thumbnails are kept in this browser (localStorage) keyed by hash.
-// Final version: load the image from an IPFS gateway using the CID.
+// ---------- Photo storage (IPFS via Pinata) ----------
+// Photos are uploaded to IPFS through Pinata; the contract stores only the CID.
+// Images load from an IPFS gateway, so every visitor can see them.
+const GATEWAY = "https://gateway.pinata.cloud/ipfs/";
+const FALLBACK_GATEWAY = "https://ipfs.io/ipfs/";
+const isCid = (h) => /^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{20,})$/.test(h);
+
+// Image URL for a photo: local thumbnail if this browser made it, otherwise the IPFS gateway.
+// Photos pinned before Pinata support used a simulated hash and have no image to load.
+function photoImg(hash, attrs) {
+  const local = getThumb(hash);
+  if (local) return `<img src="${local}" ${attrs}>`;
+  if (!isCid(hash)) return null;
+  return `<img src="${GATEWAY}${hash}" loading="lazy" onerror="this.onerror=null;this.src='${FALLBACK_GATEWAY}${hash}'" ${attrs}>`;
+}
+
+const JWT_KEY = "photomap:pinataJwt";
+const getJwt = () => { try { return localStorage.getItem(JWT_KEY) || ""; } catch { return ""; } };
+
+async function uploadToPinata(file) {
+  const jwt = $("pinataJwt").value.trim();
+  if (!jwt) throw new Error("Enter your Pinata JWT to upload the photo.");
+  const body = new FormData();
+  body.append("file", file);
+  body.append("pinataMetadata", JSON.stringify({ name: `photomap-${file.name}` }));
+  body.append("pinataOptions", JSON.stringify({ cidVersion: 1 }));
+  const res = await fetch("https://api.pinata.cloud/pinning/pinFileToIPFS", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${jwt}` },
+    body,
+  });
+  if (!res.ok) throw new Error(`Pinata upload failed (${res.status}). Check your JWT.`);
+  return (await res.json()).IpfsHash;
+}
+
+// Thumbnails cached in this browser for instant display (keyed by CID)
 const thumbKey = (hash) => "photomap:" + hash;
 const getThumb = (hash) => { try { return localStorage.getItem(thumbKey(hash)); } catch { return null; } };
 function saveThumb(hash, dataUrl) { try { localStorage.setItem(thumbKey(hash), dataUrl); } catch { /* storage full or blocked */ } }
@@ -106,27 +139,29 @@ async function connect() {
 }
 
 // Read every photo with ONE call: getPhotos()  (view call, no gas)
+let loadSeq = 0; // only the newest loadPhotos() call is allowed to draw
 async function loadPhotos(fitMap = false) {
+  const seq = ++loadSeq;
   const photos = await contract.getPhotos();
-  $("count").textContent = photos.length;
+  const liked = await Promise.all(photos.map((_, i) => contract.hasLiked(i, account)));
+  if (seq !== loadSeq) return; // a newer call started while we waited; let it draw instead
 
+  // All network reads are done: clear and redraw in one go (no awaits below)
+  $("count").textContent = photos.length;
   photoLayer.clearLayers();
   for (const k in markers) delete markers[k];
   const list = $("photoList");
   list.innerHTML = photos.length ? "" : '<li class="list-group-item text-muted">No photos yet. Click the map to pick a spot.</li>';
 
-  const liked = await Promise.all(photos.map((_, i) => contract.hasLiked(i, account)));
-
   photos.forEach((p, i) => {
     const lat = Number(p.lat) / SCALE, lng = Number(p.lng) / SCALE;
-    const thumb = getThumb(p.ipfsHash);
     const isMine = p.owner.toLowerCase() === account.toLowerCase();
 
     // Map marker + popup
     const popup = document.createElement("div");
     popup.className = "photo-popup";
     popup.innerHTML = `
-      ${thumb ? `<img src="${thumb}" alt="Photo #${i}">` : `<div class="placeholder-img">Image on IPFS</div>`}
+      ${photoImg(p.ipfsHash, `alt="Photo #${i}"`) || `<div class="placeholder-img">No image (pinned before IPFS upload)</div>`}
       <div class="mt-2 fw-semibold">Photo #${i}</div>
       <div class="small text-muted">${toDeg(p.lat)}, ${toDeg(p.lng)}</div>
       <div class="small text-muted">Owner ${esc(short(p.owner))}${isMine ? " (you)" : ""}</div>
@@ -141,8 +176,8 @@ async function loadPhotos(fitMap = false) {
     li.className = "list-group-item d-flex justify-content-between align-items-center";
     li.innerHTML = `
       <div class="d-flex align-items-center">
-        ${thumb ? `<img src="${thumb}" class="rounded me-3" style="width:48px;height:48px;object-fit:cover" alt="">`
-                : `<div class="rounded me-3 bg-secondary-subtle" style="width:48px;height:48px"></div>`}
+        ${photoImg(p.ipfsHash, `class="rounded me-3" style="width:48px;height:48px;object-fit:cover" alt=""`)
+                || `<div class="rounded me-3 bg-secondary-subtle" style="width:48px;height:48px"></div>`}
         <div>
           <div class="fw-semibold">#${i} · ${toDeg(p.lat)}, ${toDeg(p.lng)}</div>
           <div class="small text-muted text-truncate" style="max-width:260px">${esc(p.ipfsHash)} · ${esc(short(p.owner))}</div>
@@ -163,19 +198,28 @@ async function loadPhotos(fitMap = false) {
 async function addPhoto(e) {
   e.preventDefault();
   if (!contract) return status("Connect MetaMask first.", "warning");
+  if (!pendingFile) return status("Choose a photo first.", "warning");
   const ll = parseLocation($("location").value);
   if (!ll) return status("Pick a location on the map (or enter lat, lng).", "warning");
 
   try {
+    // 1. Upload the image to IPFS (Pinata) and get its CID
+    status("Uploading photo to IPFS via Pinata…", "info");
+    const cid = await uploadToPinata(pendingFile);
+    $("ipfsHash").value = cid;
+    saveThumb(cid, pendingThumb);
+
+    // 2. Store the CID + location on-chain
     status("Confirm the transaction in MetaMask…", "info");
     const tx = await contract.addPhoto(
-      $("ipfsHash").value.trim(),
+      cid,
       Math.round(ll.lat * SCALE),
       Math.round(ll.lng * SCALE)
     );
     await tx.wait();
     status(`Photo pinned. Tx: ${tx.hash}`, "success");
     e.target.reset();
+    $("pinataJwt").value = getJwt(); // form reset clears it; restore the saved key
     resetDrop();
     if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
     await loadPhotos();
@@ -226,24 +270,23 @@ function errorMessage(err) {
   return messages[name] || err.shortMessage || err.message;
 }
 
-// ---------- Drag-and-drop photo upload ----------
-// Prototype: hashes the file locally (keccak256) as a stand-in for the IPFS CID.
-// Final version: upload to IPFS (e.g. Pinata) and use the CID it returns.
+// ---------- Drag-and-drop photo selection ----------
+// The file is uploaded to Pinata when the user clicks "Pin Photo".
 const dropZone = $("dropZone"), fileInput = $("fileInput");
+let pendingFile = null, pendingThumb = null;
 
 async function handleFile(file) {
   if (!file || !file.type.startsWith("image/")) return status("Please choose an image file.", "warning");
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const hash = ethers.keccak256(bytes);
-  const thumb = await makeThumb(file);
-  saveThumb(hash, thumb);
-  $("ipfsHash").value = hash;
-  $("preview").src = thumb;
+  pendingFile = file;
+  pendingThumb = await makeThumb(file);
+  $("ipfsHash").value = "";
+  $("preview").src = pendingThumb;
   $("preview").classList.remove("d-none");
   $("dropText").innerHTML = `<span class="small">${esc(file.name)} · ${(file.size / 1024).toFixed(0)} KB</span>`;
 }
 
 function resetDrop() {
+  pendingFile = null; pendingThumb = null;
   $("preview").classList.add("d-none");
   $("dropText").innerHTML = 'Drag &amp; drop a photo here<br><span class="small">or click to choose a file</span>';
 }
@@ -256,7 +299,11 @@ fileInput.onchange = () => handleFile(fileInput.files[0]);
   dropZone.addEventListener(ev, (e) => { e.preventDefault(); dropZone.classList.remove("bg-primary-subtle"); }));
 dropZone.addEventListener("drop", (e) => handleFile(e.dataTransfer.files[0]));
 
+$("pinataJwt").value = getJwt();
+$("pinataJwt").addEventListener("change", (e) => { try { localStorage.setItem(JWT_KEY, e.target.value.trim()); } catch { /* blocked */ } });
+
 $("connectBtn").onclick = connect;
 $("addForm").onsubmit = addPhoto;
 if (window.ethereum) window.ethereum.on("accountsChanged", connect);
+
 
